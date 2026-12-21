@@ -192,5 +192,22 @@ class CheckLoopTest(BotCase):
         self.assertEqual(self.rest.roles["1"], {ROLE_RUN, ROLE_ANY})
 
 
+@final
+class LinkTest(BotCase):
+    async def test_a_profile_linked_to_someone_else_is_refused(self) -> None:
+        taken = await self.bot.link("9", "me", "a")
+        self.assertEqual(taken["title"], "Error")
+        self.assertIn("another Discord account", taken["description"])
+
+    async def test_a_free_profile_is_linked(self) -> None:
+        self.assertEqual((await self.bot.link("9", "me", "new"))["title"], "Success")
+        self.assertIn(("new", "9"), self.db.rows)
+
+    async def test_a_name_cannot_write_control_characters_to_the_log(self) -> None:
+        with self.assertLogs("etb") as logs:
+            _ = await self.bot.link("9", "me", "\x1b]52;c;eA==\x07\nx")
+        self.assertNotRegex("".join(logs.output), "[\x00-\x1f]")
+
+
 if __name__ == "__main__":
     _ = unittest.main()

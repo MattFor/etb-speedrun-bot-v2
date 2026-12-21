@@ -139,16 +139,17 @@ class Bot(GatewayClient):
     async def link(
         self, user_id: str, discord_name: str, username: str
     ) -> dict[str, Any]:
-        log.info("%s is trying to link to %s", user_id, username)
+        # %r: the name is a stranger's text and the log goes to a terminal.
+        log.info("%s is trying to link to %r", user_id, username)
 
         try:
             connection = await self.src.discord_connection(username)
         except SRCError as error:
-            log.info("%s tried linking to %s, SRCError: %s", user_id, username, error)
+            log.info("%s tried linking to %r, SRCError: %s", user_id, username, error)
             return embed("Error", "There was some error on speedrun.com's side.", RED)
 
         if connection is None:
-            log.info("%s tried linking to %s, NoDiscordOnAcc", user_id, username)
+            log.info("%s tried linking to %r, NoDiscordOnAcc", user_id, username)
             return embed(
                 "Error", f"`{username}` doesn't have a Discord account connected.", RED
             )
@@ -156,7 +157,7 @@ class Bot(GatewayClient):
         src_id, linked_name, verified = connection
 
         if not verified:
-            log.info("%s tried linking to %s, NotVerified", user_id, username)
+            log.info("%s tried linking to %r, NotVerified", user_id, username)
             return embed(
                 "Error",
                 f"`{username}`'s Discord account connection is not verified.",
@@ -164,25 +165,33 @@ class Bot(GatewayClient):
             )
 
         if discord_name != linked_name:
-            log.info("%s tried linking to %s, DiscordMismatch", user_id, username)
+            log.info("%s tried linking to %r, DiscordMismatch", user_id, username)
             return embed(
                 "Error",
                 f"Your Discord username doesn't match with `{username}`'s.",
                 RED,
             )
 
-        if await self.db.contains(user_id):
-            log.info("%s tried linking to %s, AlreadyLinked", user_id, username)
-            return embed("Error", "You already have a linked account.", RED)
         try:
-            await self.db.save(src_id, user_id)
+            if await self.db.contains(user_id):
+                log.info("%s tried linking to %r, AlreadyLinked", user_id, username)
+                return embed("Error", "You already have a linked account.", RED)
+            saved = await self.db.save(src_id, user_id)
         except PyMongoError as error:
             log.error("save src user failed: %r", error)
             return embed("Error", "Unexpected database error.", RED)
 
+        if not saved:
+            log.info("%s tried linking to %r, LinkedToOther", user_id, username)
+            return embed(
+                "Error",
+                f"`{username}` is already linked to another Discord account.",
+                RED,
+            )
+
         self.unlinked.discard(user_id)
         self.pending.add((src_id, user_id))
-        log.info("%s linked to %s", user_id, username)
+        log.info("%s linked to %r", user_id, username)
 
         return embed(
             "Success",
@@ -193,13 +202,12 @@ class Bot(GatewayClient):
     async def unlink(self, user_id: str) -> dict[str, Any]:
         log.info("%s is trying to unlink", user_id)
 
-        if not await self.db.contains(user_id):
-            log.info("%s is trying to unlink, NoLinkedAcc", user_id)
-            return embed("Error", "You don't have a linked account.", RED)
-
-        self.unlinked.add(user_id)
-
         try:
+            if not await self.db.contains(user_id):
+                log.info("%s is trying to unlink, NoLinkedAcc", user_id)
+                return embed("Error", "You don't have a linked account.", RED)
+
+            self.unlinked.add(user_id)
             await self.db.delete(user_id)
         except PyMongoError as error:
             log.error("delete src user failed: %r", error)

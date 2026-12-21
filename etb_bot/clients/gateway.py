@@ -51,7 +51,12 @@ class GatewayClient:
     def spawn(self, coro: Any) -> None:
         task = asyncio.ensure_future(coro)
         self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
+        task.add_done_callback(self.finished)
+
+    def finished(self, task: asyncio.Task[Any]) -> None:
+        self.tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()):
+            log.error("Task failed", exc_info=error)
 
     async def run(self) -> None:
         gateway = asyncio.ensure_future(self.gateway_loop())

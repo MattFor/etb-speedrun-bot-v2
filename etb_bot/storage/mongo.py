@@ -38,12 +38,14 @@ class DB:
         doc = await self._col.find_one({"discordid": discord_id}, {"_id": 1})
         return doc is not None
 
-    async def save(self, src_id: str, discord_id: str) -> None:
-        _ = await self._col.update_one(
+    async def save(self, src_id: str, discord_id: str) -> bool:
+        """Returns False when the profile is linked already."""
+        result = await self._col.update_one(
             {"_id": src_id},
             {"$setOnInsert": {"discordid": discord_id}},
             upsert=True,
         )
+        return result.upserted_id is not None
 
     async def delete(self, discord_id: str) -> None:
         _ = await self._col.delete_many({"discordid": discord_id})
