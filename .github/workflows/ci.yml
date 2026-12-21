@@ -36,5 +36,8 @@ jobs:
       - name: Basedpyright
         run: basedpyright --warnings .
 
+      - name: Tests
+        run: python -m unittest discover -s tests
+
       - name: Prettier
         run: npx --yes prettier@3.9.6 --check .

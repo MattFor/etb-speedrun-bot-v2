@@ -29,8 +29,10 @@ class SRC:
             async with self._session.get(
                 SRC_BASE + path, headers=SRC_HEADERS, timeout=REQUEST_TIMEOUT
             ) as response:
-                if response.status != 200:
+                if response.status == 404:
                     return None
+                if response.status != 200:
+                    raise SRCError(f"HTTP {response.status}")
                 return loads(await response.read())
         except (TimeoutError, aiohttp.ClientError, ValueError) as error:
             raise SRCError(repr(error)) from error
@@ -50,17 +52,18 @@ class SRC:
 
             summary: dict[str, Any] = payload or {}
             game_summary: dict[str, Any] = summary.get("game") or {}
-            count = game_summary.get("runCount")
 
-            if not isinstance(count, int):
+            # The API sends numbers as strings.
+            try:
+                total += int(game_summary["runCount"])
+            except (KeyError, TypeError, ValueError):
+                log.warning("GetGameSummary has no run count")
                 return None
-
-            total += count
 
         return total
 
     async def discord_connection(self, username: str) -> tuple[str, str, bool] | None:
-        payload = await self._get("/v2/GetUserSummary?Url=" + quote(username, safe=""))
+        payload = await self._get("/v2/GetUserSummary?url=" + quote(username, safe=""))
         if not payload:
             return None
 
@@ -85,23 +88,23 @@ class SRC:
     async def etb_wrs(
         self, user_id: str
     ) -> tuple[list[tuple[str, tuple[str, ...]]], bool]:
-        try:
-            payload = await self._get(
-                "/v2/GetUserLeaderboard?userId=" + quote(user_id, safe="")
-            )
-        except SRCError as error:
-            log.warning("GetUserLeaderboard %s failed: %s", user_id, error)
-            return [], False
+        payload = await self._get(
+            "/v2/GetUserLeaderboard?userId=" + quote(user_id, safe="")
+        )
 
-        if not payload:
-            return [], False
+        # Never read a bad answer as "no runs": that would strip every role.
+        # A real profile without runs has a user, but no games and no runs key.
+        if not payload or (
+            "runs" not in payload and ("games" in payload or "user" not in payload)
+        ):
+            raise SRCError("no run list")
 
         wrs: list[tuple[str, tuple[str, ...]]] = []
         has_runs = False
         for run in payload.get("runs") or ():
             if run.get("gameId") in ETB_GAME_SET:
                 has_runs = True
-                if run.get("place") == 1:
+                if str(run.get("place")) == "1":
                     wrs.append(
                         (run.get("categoryId") or "", tuple(run.get("valueIds") or ()))
                     )

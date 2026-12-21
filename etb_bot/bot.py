@@ -41,7 +41,16 @@ def embed(title: str, description: str, color: int) -> dict[str, Any]:
 
 @final
 class Bot(GatewayClient):
-    __slots__ = ("rest", "src", "db", "cooldowns", "unlinked", "app_id", "started")
+    __slots__ = (
+        "rest",
+        "src",
+        "db",
+        "cooldowns",
+        "unlinked",
+        "pending",
+        "app_id",
+        "started",
+    )
 
     def __init__(self, token: str, session: aiohttp.ClientSession, db: DB) -> None:
         super().__init__(token, session)
@@ -50,6 +59,8 @@ class Bot(GatewayClient):
         self.db = db
         self.cooldowns: dict[str, float] = {}
         self.unlinked: set[str] = set()
+        # New links and failed checks: due in the next cycle.
+        self.pending: set[tuple[str, str]] = set()
         self.app_id = ""
         self.started = False
 
@@ -170,6 +181,7 @@ class Bot(GatewayClient):
             return embed("Error", "Unexpected database error.", RED)
 
         self.unlinked.discard(user_id)
+        self.pending.add((src_id, user_id))
         log.info("%s linked to %s", user_id, username)
 
         return embed(
@@ -211,8 +223,7 @@ class Bot(GatewayClient):
 
     async def check_loop(self) -> None:
         log.info("Started check loop")
-        runs = -1
-        linked = -1
+        runs: int | None = None
 
         while not self.stop.is_set():
             log.info("Check started")
@@ -224,17 +235,24 @@ class Bot(GatewayClient):
                 continue
 
             count = await self.src.run_count()
+            changed = count is not None and count != runs
+            due = rows if changed else [row for row in rows if row in self.pending]
 
-            if count is not None and (count != runs or len(rows) != linked):
-                for index, (src_id, discord_id) in enumerate(rows):
+            if due:
+                for index, row in enumerate(due):
                     if self.stop.is_set():
                         return
                     if index:
                         await asyncio.sleep(USER_CHECK_DELAY)
-                    await self.sync(src_id, discord_id)
+                    self.pending.discard(row)
+                    try:
+                        await self.sync(*row)
+                    except Exception as error:  # one member must not end the loop
+                        log.warning("Check of %s failed: %r", row[0], error)
+                        self.pending.add(row)
 
-                runs = count
-                linked = len(rows)
+                if changed:
+                    runs = count
             else:
                 log.info("Skipping src check")
 
